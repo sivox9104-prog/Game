@@ -1,0 +1,47 @@
+name: Build Bayside 3D Landscape APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK (API 34)
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & install API 34
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+
+      - name: Install web dependencies
+        run: npm install
+
+      - name: Build Bayside-3D-Landscape.apk
+        run: |
+          chmod +x sec/build-apk.sh
+          ./sec/build-apk.sh
+
+      - name: Upload Bayside-3D-Landscape.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bayside-3D-Landscape-APK
+          path: sec/Bayside-3D-Landscape.apk
+          retention-days: 30

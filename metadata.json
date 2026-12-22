@@ -1,0 +1,6 @@
+{
+  "name": "SUNSHARD",
+  "description": "Sunlit clockwork courtyard action game featuring solar slash deflects, gale dash shatters, and distinct enemy archetypes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
