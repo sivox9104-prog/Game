@@ -12,10 +12,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
@@ -27,17 +27,26 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Accept Android SDK licenses & install API 34
+        shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          set -o pipefail
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Install web dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Build Bayside-3D-Landscape.apk
+        shell: bash
         run: |
+          rm -f sec/android/local.properties
           chmod +x sec/build-apk.sh
           ./sec/build-apk.sh
+          test -f sec/Bayside-3D-Landscape.apk
 
       - name: Upload Bayside-3D-Landscape.apk artifact
         uses: actions/upload-artifact@v4

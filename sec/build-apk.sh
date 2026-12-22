@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Bayside 3D — One-Command Installable Landscape Fullscreen Android APK Builder
-# Requires: Node.js 20+, Java 17+, Android SDK (ANDROID_HOME set)
+# Requires: Node.js 20.19+/22+, Java 17+, Android SDK (ANDROID_HOME set)
 # Usage: chmod +x sec/build-apk.sh && ./sec/build-apk.sh
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,12 +10,28 @@ SEC_DIR="$ROOT_DIR/sec"
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
+# Ensure ANDROID_HOME / ANDROID_SDK_ROOT are normalized when either is provided
+SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -n "$SDK_DIR" ]; then
+  export ANDROID_HOME="$SDK_DIR"
+  export ANDROID_SDK_ROOT="$SDK_DIR"
+fi
+
 echo "==> 1/6 Building web bundle (dist/)..."
 cd "$ROOT_DIR"
 npm run build
 
 echo "==> 2/6 Preserving custom Bayside 3D native Android overrides..."
-cp -r "$SEC_DIR/android/app/src/main" "$STAGE_DIR/custom_main"
+mkdir -p "$STAGE_DIR/custom_main"
+if [ -d "$SEC_DIR/android/app/src/main" ]; then
+  [ -f "$SEC_DIR/android/app/src/main/AndroidManifest.xml" ] && \
+    cp "$SEC_DIR/android/app/src/main/AndroidManifest.xml" "$STAGE_DIR/custom_main/"
+  [ -d "$SEC_DIR/android/app/src/main/java" ] && \
+    cp -r "$SEC_DIR/android/app/src/main/java" "$STAGE_DIR/custom_main/"
+  [ -d "$SEC_DIR/android/app/src/main/res" ] && \
+    cp -r "$SEC_DIR/android/app/src/main/res" "$STAGE_DIR/custom_main/"
+  rm -f "$STAGE_DIR/custom_main/res/xml/config.xml"
+fi
 
 echo "==> 3/6 Preparing Capacitor 6 Android project in sec/..."
 cd "$SEC_DIR"
@@ -32,7 +48,7 @@ cat > package.json <<'PKGEOF'
   }
 }
 PKGEOF
-npm install --no-audit --no-fund
+npm install --no-audit --no-fund --legacy-peer-deps
 
 if [ ! -f "android/gradlew" ]; then
   rm -rf android
@@ -40,6 +56,7 @@ if [ ! -f "android/gradlew" ]; then
 fi
 
 # Re-apply custom MainActivity, AndroidManifest, styles, values-v28, strings, adaptive icons
+mkdir -p android/app/src/main
 cp -r "$STAGE_DIR/custom_main/"* android/app/src/main/
 
 # Ensure minSdkVersion 24 (WebGL 2.0 / Android 7.0+) and versionName 1.0.0
@@ -138,10 +155,12 @@ public class GenAssets {
     }
 }
 JEOF
-java "$STAGE_DIR/GenAssets.java" "$ROOT_DIR/public/pwa-512x512.png" android/app/src/main/res
+java -Djava.awt.headless=true "$STAGE_DIR/GenAssets.java" "$ROOT_DIR/public/pwa-512x512.png" android/app/src/main/res
 
-echo "==> 5/6 Syncing local offline game assets (dist/) & removing SW inside APK..."
-npx cap copy android
+echo "==> 5/6 Syncing Capacitor Android project & local offline game assets (dist/)..."
+# Use `cap sync` (NOT `cap copy`) so gitignored capacitor-cordova-android-plugins/
+# and cordova.variables.gradle / config.xml are always freshly regenerated in CI.
+npx cap sync android
 rm -f android/app/src/main/assets/public/sw.js \
       android/app/src/main/assets/public/workbox-*.js \
       android/app/src/main/assets/public/manifest.webmanifest
@@ -150,16 +169,22 @@ echo "// Service worker disabled inside native Capacitor APK (all assets bundled
 python3 - <<'PYEOF'
 from pathlib import Path
 p = Path("android/app/src/main/assets/public/index.html")
-s = p.read_text()
-s = s.replace('<link rel="manifest" href="/manifest.webmanifest">', '')
-s = s.replace('<script id="vite-plugin-pwa:register-sw" src="/registerSW.js"></script>', '')
-p.write_text(s)
+if p.exists():
+    s = p.read_text()
+    s = s.replace('<link rel="manifest" href="/manifest.webmanifest">', '')
+    s = s.replace('<script id="vite-plugin-pwa:register-sw" src="/registerSW.js"></script>', '')
+    p.write_text(s)
 PYEOF
 
 echo "==> 6/6 Building installable signed APK with Gradle..."
+if [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR" ]; then
+  printf 'sdk.dir=%s\n' "$SDK_DIR" > android/local.properties
+else
+  rm -f android/local.properties
+fi
 cd android
 chmod +x gradlew
-./gradlew assembleDebug --no-daemon
+./gradlew assembleDebug --no-daemon --stacktrace
 
 cp app/build/outputs/apk/debug/app-debug.apk "$SEC_DIR/Bayside-3D-Landscape.apk"
 ls -lh "$SEC_DIR/Bayside-3D-Landscape.apk"
