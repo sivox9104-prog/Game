@@ -24,18 +24,46 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK (API 34)
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses & install API 34
         shell: bash
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_DIR"
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          else
+            FOUND="$(find "$SDK_DIR/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+            if [ -n "$FOUND" ] && [ -x "$FOUND" ]; then
+              SDKMANAGER="$FOUND"
+            elif command -v sdkmanager >/dev/null 2>&1; then
+              SDKMANAGER="$(command -v sdkmanager)"
+            fi
+          fi
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found, downloading Android cmdline-tools..."
+            TMP_ZIP="$(mktemp --suffix=.zip)"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            mkdir -p "$SDK_DIR/cmdline-tools/latest"
+            TMP_EXTRACT="$(mktemp -d)"
+            unzip -q "$TMP_ZIP" -d "$TMP_EXTRACT"
+            cp -r "$TMP_EXTRACT/cmdline-tools/"* "$SDK_DIR/cmdline-tools/latest/"
+            rm -rf "$TMP_ZIP" "$TMP_EXTRACT"
+            chmod +x "$SDK_DIR/cmdline-tools/latest/bin/"*
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "Using sdkmanager: $SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+
           set +o pipefail
-          yes | sdkmanager --licenses > /dev/null || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null || true
           set -o pipefail
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Install web dependencies
         run: npm install --no-audit --no-fund --legacy-peer-deps
